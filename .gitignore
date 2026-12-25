@@ -3,3 +3,8 @@ build/
 Payload/
 *.ipa
 .DS_Store
+__pycache__/
+# Made by XcodeGen from project.yml
+PhoneMCP/Info.plist
+# Private notes, not for the public repo
+artifacts/
