@@ -5,6 +5,9 @@
 //
 // Settings: CLAUDE_KEY_HASH and PHONE_KEY_HASH, the SHA-256 of the key each side sends.
 
+import { PHOTO_PAGE, PHOTO_VIEW } from "./photo-view.js";
+
+const PHOTO_TOOLS = ["take_photo", "view_photo"];
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const MAX_BODY = 1024 * 1024;
 const INSTRUCTIONS =
@@ -49,7 +52,7 @@ async function mcp(body, phone) {
       return reply({
         result: {
           protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, resources: {} },
           serverInfo: { name: "phone-mcp", version: "1.0" },
           instructions: INSTRUCTIONS,
         },
@@ -58,7 +61,14 @@ async function mcp(body, phone) {
     case "ping":
       return reply({ result: {} });
     case "tools/list": // the phone's last list, so Claude can connect while the phone is away
-      return reply({ result: { tools: await (await phone.fetch("https://phone/tools")).json() } });
+      return reply({ result: { tools: (await (await phone.fetch("https://phone/tools")).json()).map(withView) } });
+    case "resources/list":
+      return reply({ result: { resources: [PHOTO_VIEW] } });
+    case "resources/read":
+      if (message.params?.uri !== PHOTO_VIEW.uri) return reply({ error: { code: -32002, message: "Unknown resource" } });
+      return reply({
+        result: { contents: [{ uri: PHOTO_VIEW.uri, mimeType: PHOTO_VIEW.mimeType, text: PHOTO_PAGE, _meta: { ui: { prefersBorder: false } } }] },
+      });
     case "tools/call": {
       const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: message.params ?? {} });
       const answer = await (await phone.fetch("https://phone/call", { method: "POST", body: call })).json();
@@ -68,6 +78,12 @@ async function mcp(body, phone) {
     default:
       return reply({ error: { code: -32601, message: "Unknown method" } });
   }
+}
+
+/** Tells Claude to show the photo tools' answers in the chat. The second key is the older name for the same thing. */
+function withView(tool) {
+  if (!PHOTO_TOOLS.includes(tool.name)) return tool;
+  return { ...tool, _meta: { ui: { resourceUri: PHOTO_VIEW.uri }, "ui/resourceUri": PHOTO_VIEW.uri } };
 }
 
 async function hasKey(request, expected) {

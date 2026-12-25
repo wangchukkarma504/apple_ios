@@ -8,6 +8,8 @@ struct Tool {
     var schema: [String: Any] = object()
     /// Asks for a tap on the phone first: changes, deletions, and anything that uses the camera or microphone.
     var asks = false
+    /// iOS allows this only while the app is on screen, so the owner is asked to open it.
+    var needsScreen: (Args) -> Bool = { _ in false }
     let run: @MainActor (Args) async throws -> ToolOutput
 }
 

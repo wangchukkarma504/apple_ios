@@ -31,16 +31,18 @@ enum DeviceTools {
              schema: object(["id": text("id from list_notifications")], required: ["id"]),
              run: cancelNotification),
         Tool(name: "read_clipboard", group: .clipboard,
-             description: "Reads the copied text. iOS may ask the owner first. Works only while the app is on screen.",
+             description: "Reads the copied text. iOS may ask the owner first. The owner has to open the app for it.",
              asks: true,
+             needsScreen: { _ in true },
              run: readClipboard),
         Tool(name: "write_clipboard", group: .clipboard,
              description: "Replaces the copied text.",
              schema: object(["text": text("Text to copy")], required: ["text"]),
              run: writeClipboard),
         Tool(name: "flashlight", group: .flashlight,
-             description: "Turns the flashlight on or off. Turning it on works only while the app is on screen.",
+             description: "Turns the flashlight on or off. To turn it on, the owner has to open the app.",
              schema: object(["on": flag("true for on"), "percent": number("Brightness 1 to 100, default 100")], required: ["on"]),
+             needsScreen: { $0.bool("on", default: true) },
              run: flashlight),
         Tool(name: "vibrate", group: .flashlight,
              description: "Vibrates the phone once.",
@@ -51,15 +53,28 @@ enum DeviceTools {
              run: speak),
         Tool(name: "open_link", group: .links,
              description: "Opens a web page or an app link on the phone (https, tel, sms, mailto, maps and other app schemes). "
-                 + "Works only while the app is on screen, and then leaves the app.",
+                 + "The owner gets one question, and then the link opens.",
              schema: object(["url": text("Full address, including its scheme")], required: ["url"]),
              asks: true,
+             needsScreen: { _ in true },
              run: openLink),
         Tool(name: "run_shortcut", group: .links,
-             description: "Runs one of the owner's shortcuts from the Shortcuts app by its exact name. Its result is not returned.",
+             description: "Runs one of the owner's shortcuts from the Shortcuts app by its exact name. Its result is not returned. iOS does not let any app create or edit shortcuts.",
              schema: object(["name": text("Exact name of the shortcut"), "input": text("Text to give the shortcut")], required: ["name"]),
              asks: true,
+             needsScreen: { _ in true },
              run: runShortcut),
+        Tool(name: "compose_message", group: .links,
+             description: "Opens LINE, Messages, WhatsApp or Mail with the text already written. The owner checks it and taps Send; "
+                 + "it is never sent by itself. In LINE the owner also picks the chat.",
+             schema: object([
+                 "app": choice(["line", "sms", "whatsapp", "mail"], "Where to write it"),
+                 "text": text("The message"),
+                 "to": text("Phone number for sms, full international number for whatsapp, or email address. Not used for line."),
+             ], required: ["app", "text"]),
+             asks: true,
+             needsScreen: { _ in true },
+             run: composeMessage),
     ]
 
     private static let voice = AVSpeechSynthesizer()
@@ -212,6 +227,26 @@ enum DeviceTools {
         guard let url = URL(string: try args.need("url")), url.scheme != nil else { throw ToolError("That is not a full address.") }
         try await open(url)
         return .text("Opened.")
+    }
+
+    private static func composeMessage(_ args: Args) async throws -> ToolOutput {
+        // Stricter than URLComponents, which leaves + and & readable as something else
+        func safe(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
+        let app = try args.need("app")
+        let message = safe(try args.need("text"))
+        let to = args.string("to") ?? ""
+        let digits = to.filter { $0.isASCII && $0.isNumber }
+        let link: String
+        switch app {
+        case "line": link = "https://line.me/R/share?text=\(message)"
+        case "sms": link = "sms:\(to.hasPrefix("+") ? "+" : "")\(digits)&body=\(message)"
+        case "whatsapp": link = "https://wa.me/\(digits)?text=\(message)"
+        case "mail": link = "mailto:\(to.split(separator: "@").map { safe(String($0)) }.joined(separator: "@"))?body=\(message)"
+        default: throw ToolError("Unknown app.")
+        }
+        guard let url = URL(string: link) else { throw ToolError("That message can't be used.") }
+        try await open(url)
+        return .text("The message is written but not sent. The owner has to check it and tap Send.")
     }
 
     private static func runShortcut(_ args: Args) async throws -> ToolOutput {

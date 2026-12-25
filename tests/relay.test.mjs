@@ -115,3 +115,17 @@ test("gives up on a silent phone, and a new connection replaces the old one", as
   assert.equal(sockets[0].readyState, 3);
   assert.equal(sockets[1].readyState, 1);
 });
+
+test("lets Claude show photos in the chat", async () => {
+  await connect();
+  await say({ type: "tools", tools: [{ name: "view_photo" }, { name: "steps" }] });
+  const [photo, steps] = (await ask("tools/list")).result.tools;
+  const uri = photo._meta.ui.resourceUri;
+  assert.equal(steps._meta, undefined);
+  assert.equal((await ask("resources/list")).result.resources[0].uri, uri);
+  const [page] = (await ask("resources/read", { uri })).result.contents;
+  assert.equal(page.uri, uri);
+  assert.equal(page.mimeType, "text/html;profile=mcp-app");
+  assert.match(page.text, /^<!DOCTYPE html>/);
+  assert.equal((await ask("resources/read", { uri: "ui://other" })).error.code, -32002);
+});

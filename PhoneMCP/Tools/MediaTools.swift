@@ -9,9 +9,10 @@ import UIKit
 enum MediaTools {
     static let all: [Tool] = [
         Tool(name: "take_photo", group: .camera,
-             description: "Takes a photo and returns it. Works only while the app is on screen. The photo is not saved on the phone.",
+             description: "Takes a photo and shows it in the chat. The owner taps once to open the app for it. The photo is not saved on the phone.",
              schema: object(["camera": choice(["back", "front"], "Default: back")]),
              asks: true,
+             needsScreen: { _ in true },
              run: takePhoto),
         Tool(name: "list_photos", group: .photos,
              description: "Lists photos and videos, newest first, with id, time, size and place.",
@@ -23,8 +24,8 @@ enum MediaTools {
              ]),
              run: listPhotos),
         Tool(name: "view_photo", group: .photos,
-             description: "Returns one photo, made smaller. For a video, one frame.",
-             schema: object(["id": text("id from list_photos")], required: ["id"]),
+             description: "Shows one photo in the chat, made smaller. For a video, one frame. Without an id, the newest photo.",
+             schema: object(["id": text("id from list_photos. Leave out for the newest photo")]),
              run: viewPhoto),
         Tool(name: "delete_photo", group: .photos,
              description: "Moves one photo to Recently Deleted. iOS also asks the owner itself.",
@@ -61,15 +62,22 @@ enum MediaTools {
     private static func small(_ image: UIImage) throws -> ToolOutput {
         let longest = max(image.size.width, image.size.height)
         guard longest > 0 else { throw ToolError("The picture is empty.") }
-        let scale = min(1, 1280 / longest)
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        let data = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.7) { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
+        var data = Data()
+        for (side, quality) in [(1280, 0.6), (1024, 0.5), (900, 0.4), (640, 0.4), (480, 0.3)] as [(CGFloat, CGFloat)] {
+            let scale = min(1, side / longest)
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            data = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: quality) { _ in
+                image.draw(in: CGRect(origin: .zero, size: size))
+            }
+            if data.count <= maxPhotoBytes { break }
         }
         return .image(data, mimeType: "image/jpeg")
     }
+
+    /// Claude passes on tool results only up to about 150,000 characters. This becomes about 130,000 as text.
+    private static let maxPhotoBytes = 97_000
 
     // MARK: Photos
 
@@ -110,8 +118,18 @@ enum MediaTools {
         return asset
     }
 
+    private static func newestPhoto() throws -> PHAsset {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.fetchLimit = 1
+        guard let asset = PHAsset.fetchAssets(with: .image, options: options).firstObject else {
+            throw ToolError("No photos. iOS may only let Phone MCP see some of them.")
+        }
+        return asset
+    }
+
     private static func viewPhoto(_ args: Args) async throws -> ToolOutput {
-        let asset = try Self.asset(args)
+        let asset = try args.string("id") == nil ? newestPhoto() : Self.asset(args)
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .fast

@@ -29,16 +29,20 @@ struct PhoneMCPApp: App {
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifications()
     static let approval = "approval"
+    static let approvalOpeningApp = "approvalOpeningApp"
     private static let allow = "allow"
     private static let refuse = "refuse"
 
     func setUp() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
+        let refuse = UNNotificationAction(identifier: Self.refuse, title: "Don't Allow", options: .destructive)
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Self.approval, actions: [
-                UNNotificationAction(identifier: Self.allow, title: "Allow", options: .authenticationRequired),
-                UNNotificationAction(identifier: Self.refuse, title: "Don't Allow", options: .destructive),
+                UNNotificationAction(identifier: Self.allow, title: "Allow", options: .authenticationRequired), refuse,
+            ], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.approvalOpeningApp, actions: [
+                UNNotificationAction(identifier: Self.allow, title: "Allow and open", options: .foreground), refuse,
             ], intentIdentifiers: []),
         ])
     }

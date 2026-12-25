@@ -8,6 +8,8 @@ struct Approval: Identifiable {
     let id = UUID()
     let title: String
     let detail: String
+    /// "Allow" on the notification also brings the app on screen.
+    let opensApp: Bool
 }
 
 struct LogEntry: Identifiable, Codable {
@@ -348,13 +350,21 @@ final class Bridge: ObservableObject {
 
     private func call(_ tool: Tool, _ arguments: [String: Any]) async -> [String: Any] {
         let detail = arguments.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
-        if tool.asks && asksFirst {
-            guard await ask(title: "Allow \(tool.name)?", detail: detail.isEmpty ? tool.description : detail) else {
+        let needsScreen = tool.needsScreen(Args(raw: arguments))
+        if (tool.asks && asksFirst) || (needsScreen && !isOnScreen) {
+            guard await ask(title: "Allow \(tool.name)?", detail: detail.isEmpty ? tool.description : detail, opensApp: needsScreen) else {
                 record(tool.name, detail, "Refused")
                 return content("The owner did not allow this on the phone. Do not try again unless they ask.", isError: true)
             }
             // The switch may have been turned off while the question was open
             guard enabled.contains(tool.group) else { return content("This is switched off on the phone.", isError: true) }
+        }
+        if needsScreen {
+            for _ in 0..<50 where !isOnScreen { try? await Task.sleep(for: .milliseconds(200)) }
+            guard isOnScreen else {
+                record(tool.name, detail, "Failed: the app was not on screen")
+                return content("Phone MCP did not come on screen, so nothing was done. The owner has to open it and try again.", isError: true)
+            }
         }
         do {
             let output = try await tool.run(Args(raw: arguments))
@@ -396,11 +406,13 @@ final class Bridge: ObservableObject {
 
     // MARK: Approvals
 
-    private func ask(title: String, detail: String) async -> Bool {
+    private var isOnScreen: Bool { UIApplication.shared.applicationState == .active }
+
+    private func ask(title: String, detail: String, opensApp: Bool = false) async -> Bool {
         // One question at a time, with a moment for the last one to leave the screen
         while !approvals.isEmpty || Date() < nextQuestion { try? await Task.sleep(for: .milliseconds(200)) }
-        let approval = Approval(title: title, detail: String(detail.prefix(1500)))
-        if UIApplication.shared.applicationState != .active { notify(approval) }
+        let approval = Approval(title: title, detail: String(detail.prefix(1500)), opensApp: opensApp)
+        if !isOnScreen { notify(approval) }
         return await withCheckedContinuation { continuation in
             waiting[approval.id] = continuation
             approvals.append(approval)
@@ -424,7 +436,7 @@ final class Bridge: ObservableObject {
         content.title = approval.title
         content.body = approval.detail
         content.sound = .default
-        content.categoryIdentifier = Notifications.approval
+        content.categoryIdentifier = approval.opensApp ? Notifications.approvalOpeningApp : Notifications.approval
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: approval.id.uuidString, content: content, trigger: nil))
     }
 
