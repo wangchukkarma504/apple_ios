@@ -64,6 +64,8 @@ for path in ("../Library/x.txt", "/../../x.txt", "notes/../../x.txt", ".", "note
 check("delete folder", call("delete_file", path="notes")[0])
 check("delete_file", not call("delete_file", path="notes/テスト.txt")[0])
 check("write_clipboard", not call("write_clipboard", text="hello")[0])
+failed, text = call("compose_message", app="line", text="1+1 & あ?")
+check("line link", not failed and "(https://line.me/R/share?text=1%2B1%20%26%20%E3%81%82%3F)" in text, text)
 check("bad argument", call("set_brightness", percent="high")[0])
 
 

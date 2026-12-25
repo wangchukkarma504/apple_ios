@@ -53,7 +53,7 @@ enum DeviceTools {
              run: speak),
         Tool(name: "open_link", group: .links,
              description: "Opens a web page or an app link on the phone (https, tel, sms, mailto, maps and other app schemes). "
-                 + "The owner gets one question, and then the link opens.",
+                 + "The owner has to leave the chat for this, so for a normal web address show the link in the chat instead.",
              schema: object(["url": text("Full address, including its scheme")], required: ["url"]),
              asks: true,
              needsScreen: { _ in true },
@@ -65,15 +65,13 @@ enum DeviceTools {
              needsScreen: { _ in true },
              run: runShortcut),
         Tool(name: "compose_message", group: .links,
-             description: "Opens LINE, Messages, WhatsApp or Mail with the text already written. The owner checks it and taps Send; "
-                 + "it is never sent by itself. In LINE the owner also picks the chat.",
+             description: "Prepares a LINE or WhatsApp message and returns a link. Show that link in the chat: one tap opens the app with "
+                 + "the text written, and the owner taps Send. Nothing is sent by itself. For SMS and email, use Claude's own message drafts.",
              schema: object([
-                 "app": choice(["line", "sms", "whatsapp", "mail"], "Where to write it"),
+                 "app": choice(["line", "whatsapp"], "Where to write it"),
                  "text": text("The message"),
-                 "to": text("Phone number for sms, full international number for whatsapp, or email address. Not used for line."),
+                 "to": text("whatsapp only: full international phone number. In LINE the owner picks the chat."),
              ], required: ["app", "text"]),
-             asks: true,
-             needsScreen: { _ in true },
              run: composeMessage),
     ]
 
@@ -234,19 +232,14 @@ enum DeviceTools {
         func safe(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
         let app = try args.need("app")
         let message = safe(try args.need("text"))
-        let to = args.string("to") ?? ""
-        let digits = to.filter { $0.isASCII && $0.isNumber }
-        let link: String
+        let number = (args.string("to") ?? "").filter { $0.isASCII && $0.isNumber }
+        let name: String, link: String
         switch app {
-        case "line": link = "https://line.me/R/share?text=\(message)"
-        case "sms": link = "sms:\(to.hasPrefix("+") ? "+" : "")\(digits)&body=\(message)"
-        case "whatsapp": link = "https://wa.me/\(digits)?text=\(message)"
-        case "mail": link = "mailto:\(to.split(separator: "@").map { safe(String($0)) }.joined(separator: "@"))?body=\(message)"
+        case "line": (name, link) = ("LINE", "https://line.me/R/share?text=\(message)")
+        case "whatsapp": (name, link) = ("WhatsApp", "https://wa.me/\(number)?text=\(message)")
         default: throw ToolError("Unknown app.")
         }
-        guard let url = URL(string: link) else { throw ToolError("That message can't be used.") }
-        try await open(url)
-        return .text("The message is written but not sent. The owner has to check it and tap Send.")
+        return .text("Not sent yet. Show the owner this link to tap, exactly as it is: [Send with \(name)](\(link))")
     }
 
     private static func runShortcut(_ args: Args) async throws -> ToolOutput {

@@ -9,7 +9,8 @@ import UIKit
 enum MediaTools {
     static let all: [Tool] = [
         Tool(name: "take_photo", group: .camera,
-             description: "Takes a photo and shows it in the chat. The owner taps once to open the app for it. The photo is not saved on the phone.",
+             description: "Takes a photo and shows it in the chat. The owner has to leave the chat for this, so first suggest the camera button "
+                 + "in the Claude app itself. The photo is not saved on the phone.",
              schema: object(["camera": choice(["back", "front"], "Default: back")]),
              asks: true,
              needsScreen: { _ in true },

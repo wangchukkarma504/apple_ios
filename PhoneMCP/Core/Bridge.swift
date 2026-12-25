@@ -75,7 +75,7 @@ final class Bridge: ObservableObject {
         // The build server checks the app in a simulator, where nobody can tap.
         if let test = ProcessInfo.processInfo.environment["PHONE_MCP_TEST_TOKEN"] {
             token = test
-            enabled = [.device, .files, .clipboard]
+            enabled = [.device, .files, .clipboard, .links]
             asksFirst = false
             if let relay = ProcessInfo.processInfo.environment["PHONE_MCP_TEST_RELAY"], let url = URL(string: relay) {
                 defaults.set(try? JSONEncoder().encode(OnlineLink.Settings(url: url, key: test)), forKey: "online")
