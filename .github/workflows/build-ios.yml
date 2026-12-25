@@ -18,27 +18,28 @@ jobs:
       - name: Test the PC bridge and the online relay
         run: |
           python3 tests/test_bridge.py
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q 'flask>=3,<4'
-          "$RUNNER_TEMP/venv/bin/python" tests/test_relay.py
+          node --test tests/relay.test.mjs
 
       - name: Create the Xcode project
         run: |
           brew install xcodegen
           xcodegen generate
+          # Builds one app, and shows compiler errors on the run's summary page
+          cat > "$RUNNER_TEMP/build-app" <<'EOF'
+          #!/bin/bash
+          xcodebuild build -quiet -project PhoneApps.xcodeproj -configuration Release -derivedDataPath build "$@" > build.log 2>&1 && exit 0
+          grep 'error:' build.log | sort -u | head -20 | sed 's/^/::error::/'
+          tail -40 build.log
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/build-app"
 
       # iloader signs the apps with your Apple ID when it installs them.
       - name: Build without signing
         run: |
           mkdir Payload
           for app in PhoneMCP TestApp; do
-            xcodebuild build -quiet \
-              -project PhoneApps.xcodeproj \
-              -scheme "$app" \
-              -configuration Release \
-              -destination 'generic/platform=iOS' \
-              -derivedDataPath build \
-              CODE_SIGNING_ALLOWED=NO
+            "$RUNNER_TEMP/build-app" -scheme "$app" -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
             cp -R "build/Build/Products/Release-iphoneos/$app.app" Payload/
             zip -qry "$app.ipa" Payload
             rm -rf Payload/*
@@ -58,21 +59,23 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Run Phone MCP in a simulator and check it
+      - name: Run Phone MCP in a simulator with a local relay and check both
         env:
           PHONE_MCP_TEST_TOKEN: only-for-the-simulator
+          PHONE_MCP_TEST_RELAY: http://localhost:8788
+          WRANGLER_SEND_METRICS: "false"
         run: |
           device=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
-          xcodebuild build -quiet \
-            -project PhoneApps.xcodeproj \
-            -scheme PhoneMCP \
-            -configuration Release \
-            -destination "id=$device" \
-            -derivedDataPath build
+          "$RUNNER_TEMP/build-app" -scheme PhoneMCP -destination "id=$device"
+
+          hash=$(printf %s "$PHONE_MCP_TEST_TOKEN" | shasum -a 256 | cut -d' ' -f1)
+          (cd relay && npx --yes wrangler@4 dev --port 8788 --var "CLAUDE_KEY_HASH:$hash" --var "PHONE_KEY_HASH:$hash" > ../relay.log 2>&1 &)
+
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" build/Build/Products/Release-iphonesimulator/PhoneMCP.app
-          SIMCTL_CHILD_PHONE_MCP_TEST_TOKEN="$PHONE_MCP_TEST_TOKEN" xcrun simctl launch "$device" com.wangchukkarma504.phonemcp
-          python3 tests/check_app.py
+          SIMCTL_CHILD_PHONE_MCP_TEST_TOKEN="$PHONE_MCP_TEST_TOKEN" SIMCTL_CHILD_PHONE_MCP_TEST_RELAY="$PHONE_MCP_TEST_RELAY" \
+            xcrun simctl launch "$device" com.wangchukkarma504.phonemcp
+          python3 tests/check_app.py || { xcrun simctl io "$device" screenshot phone-mcp.png; tail -40 relay.log; exit 1; }
           xcrun simctl io "$device" screenshot phone-mcp.png
 
       - uses: actions/upload-artifact@v7

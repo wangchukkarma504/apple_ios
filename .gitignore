@@ -4,6 +4,10 @@ Payload/
 *.ipa
 .DS_Store
 __pycache__/
+.wrangler/
+node_modules/
+build.log
+relay.log
 # Made by XcodeGen from project.yml
 PhoneMCP/Info.plist
 # Private notes, not for the public repo

@@ -30,6 +30,8 @@ targets:
         UIBackgroundModes: [location]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true # only for the test relay on the build server
         NSLocalNetworkUsageDescription: Lets Claude Code on your computer connect to this app.
         NSCalendarsFullAccessUsageDescription: Lets Claude read, add and delete calendar events when you switch it on.
         NSRemindersFullAccessUsageDescription: Lets Claude read, add, complete and delete reminders when you switch it on.

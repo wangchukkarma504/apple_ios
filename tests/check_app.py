@@ -4,9 +4,12 @@ import http.client
 import json
 import os
 import time
+import urllib.error
+import urllib.request
 
 PORT = 8787
 TOKEN = os.environ["PHONE_MCP_TEST_TOKEN"]
+RELAY = os.environ["PHONE_MCP_TEST_RELAY"]
 
 
 def post(message, path="/mcp", **headers):
@@ -26,7 +29,7 @@ def call(name, **arguments):
 
 
 def check(name, passed, detail=""):
-    print("ok  " if passed else "FAIL", name, "" if passed else detail, flush=True)
+    print(f"ok   {name}" if passed else f"::error::{name}: {detail}", flush=True)
     if not passed:
         raise SystemExit(1)
 
@@ -38,7 +41,7 @@ for attempt in range(60):
     except OSError:
         time.sleep(2)
 else:
-    raise SystemExit("The app never started listening.")
+    check("app starts", False, "it never started listening")
 
 check("initialize", status == 200 and answer["id"] == "a" and answer["result"]["protocolVersion"] == "2025-06-18", answer)
 check("notification", post({"jsonrpc": "2.0", "method": "notifications/initialized"}) == (202, None))
@@ -62,3 +65,30 @@ check("delete folder", call("delete_file", path="notes")[0])
 check("delete_file", not call("delete_file", path="notes/テスト.txt")[0])
 check("write_clipboard", not call("write_clipboard", text="hello")[0])
 check("bad argument", call("set_brightness", percent="high")[0])
+
+
+def claude(method, key=TOKEN, **params):
+    """Asks through the online relay, as the Claude app does."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 5, "method": method, "params": params}).encode()
+    request = urllib.request.Request(f"{RELAY}/mcp", body, {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=60) as answer:
+        return json.loads(answer.read())["result"]
+
+
+tools = []
+for attempt in range(60):
+    try:
+        tools = [t["name"] for t in claude("tools/list")["tools"]]
+    except OSError as error:
+        tools = [repr(error)]
+    if "device_info" in tools:
+        break
+    time.sleep(2)
+check("relay knows the tools", "device_info" in tools and "list_events" not in tools, tools)
+answer = claude("tools/call", name="device_info", arguments={})
+check("call through the relay", not answer["isError"] and "ios_version" in answer["content"][0]["text"], answer)
+try:
+    claude("ping", key="wrong")
+    check("relay refuses a wrong key", False, "it was accepted")
+except urllib.error.HTTPError as error:
+    check("relay refuses a wrong key", error.code == 401, error.code)

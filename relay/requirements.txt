@@ -1,4 +1,0 @@
-flask>=3.0,<4
-gunicorn>=23,<27
-firebase-admin>=6.5,<8
-requests>=2.32,<3

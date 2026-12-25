@@ -75,6 +75,11 @@ final class Bridge: ObservableObject {
             token = test
             enabled = [.device, .files, .clipboard]
             asksFirst = false
+            if let relay = ProcessInfo.processInfo.environment["PHONE_MCP_TEST_RELAY"], let url = URL(string: relay) {
+                defaults.set(try? JSONEncoder().encode(OnlineLink.Settings(url: url, key: test)), forKey: "online")
+                canGoOnline = true
+                isOnline = true
+            }
         }
         #endif
     }
@@ -120,7 +125,7 @@ final class Bridge: ObservableObject {
 
     private func saveEnabled() {
         defaults.set(enabled.map(\.rawValue), forKey: "enabled")
-        publishTools()
+        link.publish(tools: toolList)
     }
 
     // MARK: Online
@@ -146,13 +151,8 @@ final class Bridge: ObservableObject {
             if link.isRunning { link.stop() }
             return
         }
-        publishTools()
+        link.publish(tools: toolList)
         link.start(settings)
-    }
-
-    private func publishTools() {
-        guard let data = try? JSONSerialization.data(withJSONObject: toolList) else { return }
-        link.publish(tools: String(decoding: data, as: UTF8.self))
     }
 
     /// A paired computer hands over the relay's address and this phone's key.
