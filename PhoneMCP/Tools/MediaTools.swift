@@ -193,7 +193,15 @@ enum MediaTools {
         case "previous": player.skipToPreviousItem()
         default: throw ToolError("Unknown action.")
         }
-        return .text("Done: \(action).")
+        let state = await playerState()
+        return .text("Sent \"\(action)\" to the Music app. \(state)")
+    }
+
+    /// What the Music app really does after a command, which can differ from what was asked.
+    private static func playerState() async -> String {
+        try? await Task.sleep(for: .seconds(1))
+        let title = player.nowPlayingItem?.title ?? "nothing"
+        return player.playbackState == .playing ? "It is now playing \"\(title)\"." : "It is not playing now."
     }
 
     private static func playMusic(_ args: Args) async throws -> ToolOutput {
@@ -204,7 +212,8 @@ enum MediaTools {
         guard !songs.isEmpty else { throw ToolError("Nothing in the phone's music library matches that.") }
         player.setQueue(with: MPMediaItemCollection(items: Array(songs.prefix(200))))
         player.play()
-        return .text("Playing \(min(songs.count, 200)) songs, starting with \"\(songs[0].title ?? "")\".")
+        let state = await playerState()
+        return .text("Queued \(min(songs.count, 200)) songs in the Music app. \(state)")
     }
 }
 

@@ -39,7 +39,7 @@ enum DeviceTools {
              schema: object(["text": text("Text to copy")], required: ["text"]),
              run: writeClipboard),
         Tool(name: "flashlight", group: .flashlight,
-             description: "Turns the flashlight on or off.",
+             description: "Turns the flashlight on or off. Turning it on works only while the app is on screen.",
              schema: object(["on": flag("true for on"), "percent": number("Brightness 1 to 100, default 100")], required: ["on"]),
              run: flashlight),
         Tool(name: "vibrate", group: .flashlight,
@@ -157,14 +157,24 @@ enum DeviceTools {
     private static func flashlight(_ args: Args) async throws -> ToolOutput {
         guard let device = AVCaptureDevice.default(for: .video), device.hasTorch else { throw ToolError("This phone has no flashlight.") }
         let on = args.bool("on", default: true)
-        try device.lockForConfiguration()
-        defer { device.unlockForConfiguration() }
-        if on {
-            try device.setTorchModeOn(level: Float(args.int("percent", default: 100, in: 1...100)) / 100)
-        } else {
-            device.torchMode = .off
+        // In the background iOS accepts the command without an error, but the light stays off
+        guard !on || UIApplication.shared.applicationState == .active else {
+            throw ToolError("The flashlight was not turned on. iOS only allows it while Phone MCP is on screen, so the owner has to open it first.")
         }
-        return .text("The flashlight is \(on ? "on" : "off").")
+        try device.lockForConfiguration()
+        do {
+            defer { device.unlockForConfiguration() }
+            if on {
+                try device.setTorchModeOn(level: Float(args.int("percent", default: 100, in: 1...100)) / 100)
+            } else {
+                device.torchMode = .off
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(500)) // the light takes a moment to change
+        guard device.isTorchActive == on else {
+            throw ToolError("iOS did not turn the flashlight \(on ? "on. The phone may be too hot, or the camera may be in use" : "off").")
+        }
+        return .text("The flashlight is \(on ? "on. It may go off when Phone MCP leaves the screen" : "off").")
     }
 
     private static func vibrate(_ args: Args) async throws -> ToolOutput {
@@ -178,9 +188,17 @@ enum DeviceTools {
             guard let voice = AVSpeechSynthesisVoice(language: language) else { throw ToolError("The phone has no voice for \(language).") }
             utterance.voice = voice
         }
-        try AVAudioSession.sharedInstance().setCategory(.playback, options: [.duckOthers])
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, options: [.duckOthers])
+        do {
+            try session.setActive(true) // fails when iOS does not let the app make sound now
+        } catch {
+            throw ToolError("Nothing was said. iOS does not let Phone MCP make sound right now; opening it on screen may help.")
+        }
         voice.speak(utterance)
-        return .text("Speaking.")
+        try? await Task.sleep(for: .milliseconds(500))
+        // A very short text can already be finished, so this is not an error
+        return .text(voice.isSpeaking ? "Speaking." : "Sent to the voice, but it is not speaking now. It may have finished, or iOS may have blocked it.")
     }
 
     // MARK: Links
