@@ -58,6 +58,13 @@ const connect = (key = "phone") =>
   worker.fetch(new Request("https://relay/phone", { headers: { Authorization: `Bearer ${key}`, Upgrade: "websocket" } }), env);
 const say = (value) => phone.webSocketMessage(sockets.at(-1), typeof value === "string" ? value : JSON.stringify(value));
 
+test("accepts the right key however the form writes Bearer", async () => {
+  const status = async (header) =>
+    (await worker.fetch(new Request("https://relay/mcp", { method: "POST", body: '{"id":1,"method":"ping"}', headers: { Authorization: header } }), env)).status;
+  for (const header of ["Bearer claude", "claude", "bearer Bearer claude", "  Bearer   claude "]) assert.equal(await status(header), 200, header);
+  for (const header of ["Bearer", "Bearer ", "Basic claude", "Bearer claude2", "Bearer phone"]) assert.equal(await status(header), 401, header);
+});
+
 test("refuses wrong keys and other addresses", async () => {
   assert.equal((await post("{}", "phone")).status, 401);
   assert.equal((await post("{}", "")).status, 401);

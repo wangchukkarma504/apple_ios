@@ -71,10 +71,14 @@ async function mcp(body, phone) {
 }
 
 async function hasKey(request, expected) {
-  const [scheme, key] = (request.headers.get("Authorization") ?? "").split(" ");
-  if (scheme.toLowerCase() !== "bearer" || !key || !expected) return false;
+  // Connector forms differ: some add "Bearer" themselves, some don't, so it may be missing or there twice
+  const header = (request.headers.get("Authorization") ?? "").trim();
+  const key = header.replace(/^(bearer\s+)+/i, "");
+  if (!key || !expected) return false;
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-  return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("") === expected;
+  if ([...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("") === expected) return true;
+  console.log(`refused a key of ${key.length} characters`); // never the key itself
+  return false;
 }
 
 function unauthorized() {
