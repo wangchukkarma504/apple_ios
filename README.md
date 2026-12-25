@@ -29,10 +29,15 @@ With a free Apple ID an app stops opening after 7 days. Install it again to rene
 
 `python pc/phone_mcp.py status` shows whether the phone is connected.
 
+## Use it from the Claude app on the phone
+
+This needs a small online service, because Claude can't reach an app on the same phone directly.
+See [relay/README.md](relay/README.md).
+
 ## Safety
 
 - Every switch is off at first. Claude can't see the tools of a switch that is off.
 - **Ask me first** needs a tap on the phone before changes, deletions, camera, microphone, clipboard reading and links.
-- Only the USB cable works unless **Also allow Wi-Fi** is on. Wi-Fi traffic is not encrypted.
+- Only the USB cable works unless **Also allow Wi-Fi** or **Use from the Claude app** is on. Wi-Fi traffic is not encrypted.
 - The PC's access key is in `.phone-mcp.json` in your user folder. **Disconnect all computers** makes it useless.
 - **Activity** in the app lists everything Claude asked for.

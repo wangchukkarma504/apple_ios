@@ -15,8 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Test the PC bridge
-        run: python3 tests/test_bridge.py
+      - name: Test the PC bridge and the online relay
+        run: |
+          python3 tests/test_bridge.py
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q 'flask>=3,<4'
+          "$RUNNER_TEMP/venv/bin/python" tests/test_relay.py
 
       - name: Create the Xcode project
         run: |

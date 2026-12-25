@@ -3,11 +3,11 @@ import UserNotifications
 
 @main
 struct PhoneMCPApp: App {
-    @StateObject private var bridge = Bridge()
+    @StateObject private var bridge = Bridge.shared
     @Environment(\.scenePhase) private var phase
 
     init() {
-        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+        Notifications.shared.setUp()
     }
 
     var body: some Scene {
@@ -25,9 +25,37 @@ struct PhoneMCPApp: App {
     }
 }
 
-/// iOS hides notifications while the app is open unless a delegate asks to show them.
-private final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
-    static let shared = NotificationPresenter()
+/// Shows notifications while the app is open, and handles the buttons on approval questions.
+final class Notifications: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = Notifications()
+    static let approval = "approval"
+    private static let allow = "allow"
+    private static let refuse = "refuse"
+
+    func setUp() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.approval, actions: [
+                UNNotificationAction(identifier: Self.allow, title: "Allow", options: .authenticationRequired),
+                UNNotificationAction(identifier: Self.refuse, title: "Don't Allow", options: .destructive),
+            ], intentIdentifiers: []),
+        ])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let action = response.actionIdentifier
+        let id = UUID(uuidString: response.notification.request.identifier)
+        Task { @MainActor in
+            // A tap on the notification itself only opens the app, which shows the same question
+            if let id, action == Self.allow || action == Self.refuse { Bridge.shared.answer(id, action == Self.allow) }
+            completionHandler()
+        }
+    }
 
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,

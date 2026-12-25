@@ -8,6 +8,7 @@ struct HomeView: View {
         NavigationStack {
             List {
                 connection
+                online
                 access
                 safety
             }
@@ -71,6 +72,25 @@ struct HomeView: View {
             }
         } footer: {
             Text("Claude connects through the USB cable while this app is open. The screen stays on.")
+        }
+    }
+
+    private var online: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { bridge.isOnline },
+                set: { on in Task { await bridge.setOnline(on) } }
+            )) {
+                VStack(alignment: .leading) {
+                    Text("Use from the Claude app")
+                    Text(bridge.canGoOnline ? bridge.onlineStatus : "Set this up once from your computer")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!bridge.canGoOnline)
+        } footer: {
+            Text("Claude reaches this phone over the internet. Phone MCP keeps running in the background, so don't swipe it away.")
         }
     }
 

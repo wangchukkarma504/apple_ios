@@ -21,6 +21,7 @@ struct LogEntry: Identifiable, Codable {
 /// The MCP server and everything the screens show about it.
 @MainActor
 final class Bridge: ObservableObject {
+    static let shared = Bridge()
     static let port: UInt16 = 8787
     private static let approvalSeconds = 60
     private static let pairingSeconds = 120
@@ -38,22 +39,31 @@ final class Bridge: ObservableObject {
     @Published var allowsWiFi: Bool { didSet { defaults.set(allowsWiFi, forKey: "allowsWiFi"); restart() } }
     @Published var asksFirst: Bool { didSet { defaults.set(asksFirst, forKey: "asksFirst") } }
     @Published private(set) var runsInBackground: Bool
+    @Published private(set) var isOnline: Bool
+    @Published private(set) var canGoOnline: Bool
+    @Published private(set) var onlineStatus = "Off"
 
     private let defaults = UserDefaults.standard
     private var token: String
     private var server: HTTPServer?
+    private lazy var link = OnlineLink(
+        handle: { [weak self] message in await self?.mcp(message).body ?? Data() },
+        onStatus: { [weak self] status in self?.onlineStatus = status }
+    )
     private var waiting: [UUID: CheckedContinuation<Bool, Never>] = [:]
     private var pairingEnd: Task<Void, Never>?
     private var nextQuestion = Date.distantPast
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
-    init() {
+    private init() {
         let defaults = UserDefaults.standard
         defaults.register(defaults: ["isOn": true, "asksFirst": true])
         isOn = defaults.bool(forKey: "isOn")
         allowsWiFi = defaults.bool(forKey: "allowsWiFi")
         asksFirst = defaults.bool(forKey: "asksFirst")
         runsInBackground = defaults.bool(forKey: "runsInBackground")
+        isOnline = defaults.bool(forKey: "isOnline")
+        canGoOnline = defaults.data(forKey: "online") != nil
         enabled = Set((defaults.stringArray(forKey: "enabled") ?? []).compactMap(ToolGroup.init(rawValue:)))
         log = (defaults.data(forKey: "log")).flatMap { try? JSONDecoder().decode([LogEntry].self, from: $0) } ?? []
         token = defaults.string(forKey: "token") ?? ""
@@ -108,7 +118,56 @@ final class Bridge: ObservableObject {
         updateKeepAlive()
     }
 
-    private func saveEnabled() { defaults.set(enabled.map(\.rawValue), forKey: "enabled") }
+    private func saveEnabled() {
+        defaults.set(enabled.map(\.rawValue), forKey: "enabled")
+        publishTools()
+    }
+
+    // MARK: Online
+
+    /// Online only works while iOS keeps the app running, and approvals arrive as notifications.
+    func setOnline(_ on: Bool) async {
+        if on {
+            guard await ToolGroup.notifications.requestAccess() else {
+                message = "Going online needs notifications, because that is how the app asks you before it changes anything."
+                return
+            }
+            await setBackground(true)
+            guard runsInBackground else { return }
+        }
+        isOnline = on
+        defaults.set(on, forKey: "isOnline")
+        updateLink()
+    }
+
+    private func updateLink() {
+        guard isOn, isOnline, let data = defaults.data(forKey: "online"),
+              let settings = try? JSONDecoder().decode(OnlineLink.Settings.self, from: data) else {
+            if link.isRunning { link.stop() }
+            return
+        }
+        publishTools()
+        link.start(settings)
+    }
+
+    private func publishTools() {
+        guard let data = try? JSONSerialization.data(withJSONObject: toolList) else { return }
+        link.publish(tools: String(decoding: data, as: UTF8.self))
+    }
+
+    /// A paired computer hands over the relay's address and this phone's key.
+    private func setUpOnline(_ body: Data) async -> HTTPServer.Response {
+        guard let settings = try? JSONDecoder().decode(OnlineLink.Settings.self, from: body),
+              settings.url.scheme == "https", let host = settings.url.host(), !settings.key.isEmpty else { return .init(status: 400) }
+        let accepted = await ask(title: "Set up online access?", detail: "Claude will be able to reach this phone over the internet through \(host).")
+        record("online setup", host, accepted ? "Allowed" : "Refused")
+        guard accepted else { return .init(status: 403) }
+        link.stop()
+        defaults.set(body, forKey: "online")
+        canGoOnline = true
+        updateLink()
+        return .init(status: 200)
+    }
 
     private func updateKeepAlive() {
         LocationService.shared.keepAlive(runsInBackground && isOn)
@@ -118,6 +177,7 @@ final class Bridge: ObservableObject {
 
     func becameActive() {
         endBackgroundTask()
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: approvals.map(\.id.uuidString))
         restart() // iOS can close the socket while the app is paused
     }
 
@@ -140,6 +200,7 @@ final class Bridge: ObservableObject {
         server = nil
         isListening = false
         updateKeepAlive()
+        updateLink()
         UIApplication.shared.isIdleTimerDisabled = isOn // a locked phone would pause the app
         guard isOn else {
             status = "Off"
@@ -184,6 +245,9 @@ final class Bridge: ObservableObject {
         case ("POST", "/mcp"):
             guard isAuthorized(request) else { return .init(status: 401) }
             return await mcp(request.body)
+        case ("POST", "/online"):
+            guard isAuthorized(request) else { return .init(status: 401) }
+            return await setUpOnline(request.body)
         case (_, "/mcp"):
             return .init(status: 405)
         default:
@@ -242,6 +306,12 @@ final class Bridge: ObservableObject {
 
     // MARK: MCP
 
+    private var toolList: [[String: Any]] {
+        Toolbox.all.filter { enabled.contains($0.group) }.map {
+            ["name": $0.name, "description": $0.description, "inputSchema": $0.schema] as [String: Any]
+        }
+    }
+
     private func mcp(_ body: Data) async -> HTTPServer.Response {
         guard let message = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
               let method = message["method"] as? String else {
@@ -264,10 +334,7 @@ final class Bridge: ObservableObject {
         case "ping":
             return json(success(id: id, [String: Any]()))
         case "tools/list":
-            let tools = Toolbox.all.filter { enabled.contains($0.group) }.map {
-                ["name": $0.name, "description": $0.description, "inputSchema": $0.schema] as [String: Any]
-            }
-            return json(success(id: id, ["tools": tools]))
+            return json(success(id: id, ["tools": toolList]))
         case "tools/call":
             guard let name = params["name"] as? String,
                   let tool = Toolbox.all.first(where: { $0.name == name && enabled.contains($0.group) }) else {
@@ -347,6 +414,7 @@ final class Bridge: ObservableObject {
     func answer(_ id: UUID, _ allowed: Bool) {
         guard let continuation = waiting.removeValue(forKey: id) else { return }
         approvals.removeAll { $0.id == id }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id.uuidString])
         nextQuestion = Date().addingTimeInterval(0.8)
         continuation.resume(returning: allowed)
     }
@@ -354,9 +422,10 @@ final class Bridge: ObservableObject {
     private func notify(_ approval: Approval) {
         let content = UNMutableNotificationContent()
         content.title = approval.title
-        content.body = "Open Phone MCP to answer. It is refused after a minute."
+        content.body = approval.detail
         content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "approval", content: content, trigger: nil))
+        content.categoryIdentifier = Notifications.approval
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: approval.id.uuidString, content: content, trigger: nil))
     }
 
     // MARK: Log

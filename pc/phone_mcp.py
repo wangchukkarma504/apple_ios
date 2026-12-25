@@ -2,6 +2,8 @@
 
     python phone_mcp.py pair     pair once, after tapping "Pair a computer" in the app
     python phone_mcp.py status   check the connection
+    python phone_mcp.py keys     make the keys for the online relay and show what the relay needs
+    python phone_mcp.py online https://RELAY   give the phone the relay's address and copy Claude's key
     python phone_mcp.py          run as an MCP server over stdin/stdout (Claude Code does this)
 
 It reaches the phone through the USB cable, using the service that comes with iTunes, and falls back to
@@ -10,6 +12,7 @@ Only the Python standard library is used.
 """
 
 import http.client
+import hashlib
 import json
 import os
 import pathlib
@@ -17,6 +20,7 @@ import plistlib
 import secrets
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -25,6 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 MUX = ("127.0.0.1", 27015)  # Apple Mobile Device Service
 PORT = 8787
 CONFIG = pathlib.Path.home() / ".phone-mcp.json"
+ONLINE = pathlib.Path.home() / ".phone-mcp-online.json"
 CONNECT_SECONDS = 4
 CALL_SECONDS = 150  # an approval on the phone can take a minute, and recording another
 POLL_SECONDS = 5
@@ -113,9 +118,15 @@ def _post(path, message, config, timeout=CALL_SECONDS):
         connection.close()
 
 
-def _load():
+def _save(path, value):
+    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(handle, "w", encoding="utf-8") as file:
+        json.dump(value, file)
+
+
+def _load(path=None):
     try:
-        config = json.loads(CONFIG.read_text("utf-8"))
+        config = json.loads((path or CONFIG).read_text("utf-8"))
         return config if isinstance(config, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -237,11 +248,34 @@ def pair():
     if status != 200:
         raise PhoneError('Not paired. Tap "Pair a computer" in the app, then run this again and tap Allow.')
     answer = json.loads(body)
-    config = {key: answer[key] for key in ("token", "addresses", "port")}
-    handle = os.open(CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(handle, "w", encoding="utf-8") as file:
-        json.dump(config, file)
+    _save(CONFIG, {key: answer[key] for key in ("token", "addresses", "port")})
     print("Paired.")
+
+
+def make_keys():
+    """The keys stay in a file on this PC; the relay only gets their fingerprints, which are not secret."""
+    keys = _load(ONLINE)
+    if not keys:
+        keys = {"claude": secrets.token_urlsafe(32), "phone": secrets.token_urlsafe(32)}
+        _save(ONLINE, keys)
+    for name in ("claude", "phone"):
+        print(f"{name.upper()}_KEY_HASH={hashlib.sha256(keys[name].encode()).hexdigest()}")
+
+
+def go_online(url):
+    keys = _load(ONLINE)
+    if not keys:
+        raise PhoneError("Run this first: python phone_mcp.py keys")
+    if not url.startswith("https://"):
+        raise PhoneError("The relay's address must start with https://")
+    print("Tap Allow on the iPhone.", flush=True)
+    status, _ = _post("/online", {"url": url.rstrip("/"), "key": keys["phone"]}, _load())
+    if status == 401:
+        raise PhoneError("Pair this PC first: python phone_mcp.py pair")
+    if status != 200:
+        raise PhoneError("The iPhone did not accept this.")
+    subprocess.run(["clip"], input=keys["claude"].encode("ascii"), check=True)
+    print(f"The phone is set up. Claude's key is on the clipboard. Connector address: {url.rstrip('/')}/mcp")
 
 
 def main():
@@ -249,6 +283,10 @@ def main():
     try:
         if command == "pair":
             pair()
+        elif command == "keys":
+            make_keys()
+        elif command == "online" and len(sys.argv) == 3:
+            go_online(sys.argv[2])
         elif command == "status":
             print(status_text())
         elif command:
